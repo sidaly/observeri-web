@@ -1,0 +1,12 @@
+{
+  "name": "observeri-web",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": false,
+  "keep_vars": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/contact", "/api/demo-booking"]
+  }
+}
