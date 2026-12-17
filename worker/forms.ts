@@ -1,4 +1,5 @@
 import { createTransport } from "nodemailer";
+import { connect } from "node:tls";
 
 export interface MailEnv {
   SMTP_HOST: string;
@@ -21,12 +22,24 @@ const json = (status: number, value: object, headers?: HeadersInit) =>
 const sendMail: SendMail = async (mail, env) => {
   if (!env.SMTP_HOST || !env.SMTP_USER || !env.SMTP_PASS) throw new Error("SMTP is not configured");
   const port = Number(env.SMTP_PORT || 587);
-  await createTransport({
-    host: env.SMTP_HOST, port,
-    secure: env.SMTP_SECURE ? env.SMTP_SECURE === "true" : port === 465,
-    requireTLS: true,
-    auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
-  }).sendMail(mail);
+  const secure = env.SMTP_SECURE ? env.SMTP_SECURE === "true" : port === 465;
+  if (!secure) throw new Error("Implicit TLS is required for SMTP");
+  // Connect by hostname: Nodemailer's DNS pre-resolution can hand Workers an
+  // IP address that its outbound socket proxy cannot reach.
+  const connection = connect({ host: env.SMTP_HOST, port, servername: env.SMTP_HOST });
+  connection.setTimeout(20000, () => connection.destroy(new Error("SMTP connection timed out")));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      connection.once("secureConnect", resolve);
+      connection.once("error", reject);
+    });
+    await createTransport({
+      host: env.SMTP_HOST, port, secure: true, secured: true, connection,
+      auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
+    }).sendMail(mail);
+  } finally {
+    connection.destroy();
+  }
 };
 
 export async function handleForm(request: Request, env: MailEnv, send: SendMail = sendMail): Promise<Response> {
@@ -41,7 +54,7 @@ export async function handleForm(request: Request, env: MailEnv, send: SendMail 
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid body");
     body = parsed as Record<string, unknown>;
   } catch { return json(400, { error: "Invalid request body" }); }
-  if (field(body.company, 120)) return json(200, { ok: true });
+  if (field(body.company, 120)) return json(400, { error: "Unable to submit the form. Please try again." });
 
   const email = oneLine(body.email, 254).toLowerCase();
   const demo = new URL(request.url).pathname === "/api/demo-booking";
